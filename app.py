@@ -117,7 +117,7 @@ def get_relevant_pdf_text(file_obj, query):
 
 def ask_ai(full_prompt):
     if not GROQ_API_KEY:
-        return "Sir, please add GROQ_API_KEY in Space Settings → Variables and secrets."
+        return "Sir, please add GROQ_API_KEY in Render Environment Variables."
     lang_name = CURRENT_LANG["name"]
     system_prompt = (
         f"You are JARVIS, Malik's personal AI assistant. Respond completely in {lang_name} "
@@ -139,24 +139,41 @@ def ask_ai(full_prompt):
     return res.json()["choices"][0]["message"]["content"].strip()
 
 
+def clean_media_query(text, platform_words):
+    cleaned = re.sub(r"^(play|open|search|find)\s+", "", text, flags=re.IGNORECASE)
+    for word in platform_words:
+        cleaned = re.sub(rf"\b(on|in)?\s*{word}\b", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\bsong\b", "", cleaned, flags=re.IGNORECASE)
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
 def jarvis_turn(voice_audio, text_input, uploaded_file):
     voice_text = speech_to_text(voice_audio)
     user_query = voice_text if voice_text else (text_input or "").strip()
     if not user_query:
-        return CHAT_HISTORY, "", None
+        return CHAT_HISTORY, "", None, ""
 
     detect_language_switch(user_query)
     lower_q = user_query.lower()
+    redirect_url = ""
 
     if "spotify" in lower_q:
-        q = urllib.parse.quote(user_query)
-        reply = f"Here is your Spotify search link, Sir: https://open.spotify.com/search/{q}"
+        song = clean_media_query(user_query, ["spotify"])
+        if song:
+            redirect_url = f"https://open.spotify.com/search/{urllib.parse.quote(song)}"
+            reply = f"Opening Spotify for {song}, Sir: {redirect_url}"
+        else:
+            redirect_url = "https://open.spotify.com"
+            reply = f"Opening Spotify, Sir: {redirect_url}"
     elif any(w in lower_q for w in ["image", "images", "picture", "photo"]):
         q = urllib.parse.quote_plus(user_query)
-        reply = f"Here are Google Images for your request, Sir: https://www.google.com/search?tbm=isch&q={q}"
-    elif lower_q.startswith("play "):
-        q = urllib.parse.quote_plus(user_query[5:])
-        reply = f"Here are YouTube results, Sir: https://www.youtube.com/results?search_query={q}"
+        redirect_url = f"https://www.google.com/search?tbm=isch&q={q}"
+        reply = f"Opening Google Images, Sir: {redirect_url}"
+    elif lower_q.startswith("play ") or "youtube" in lower_q or "you tube" in lower_q:
+        song = clean_media_query(user_query, ["youtube", "you tube"])
+        q = urllib.parse.quote_plus(song if song else user_query)
+        redirect_url = f"https://www.youtube.com/results?search_query={q}"
+        reply = f"Opening YouTube for {song or user_query}, Sir: {redirect_url}"
     else:
         pdf_ctx = get_relevant_pdf_text(uploaded_file, user_query)
         prompt = user_query + (f"\n\nPDF Context:\n{pdf_ctx}" if pdf_ctx else "")
@@ -169,18 +186,21 @@ def jarvis_turn(voice_audio, text_input, uploaded_file):
     CHAT_HISTORY.append({"role": "user", "content": user_query})
     CHAT_HISTORY.append({"role": "assistant", "content": reply})
     save_chat_history(CHAT_HISTORY)
-    return CHAT_HISTORY, "", audio_out
+    # Add timestamp hash so repeated identical URLs still trigger browser open
+    trigger_url = f"{redirect_url}#{int(time.time() * 1000)}" if redirect_url else ""
+    return CHAT_HISTORY, "", audio_out, trigger_url
 
 
 def reset_chat():
     global CHAT_HISTORY
     CHAT_HISTORY = []
     save_chat_history(CHAT_HISTORY)
-    return [], "", None
+    return [], "", None, ""
 
 
 with gr.Blocks(title="J.A.R.V.I.S. AI Assistant") as demo:
     gr.Markdown("# J.A.R.V.I.S. — Multilingual Voice & Document AI Assistant")
+    open_url = gr.Textbox(visible=False)
     with gr.Row():
         with gr.Column(scale=1):
             voice_in = gr.Audio(sources=["microphone"], type="filepath", label="1. Speak Voice Command")
@@ -193,8 +213,14 @@ with gr.Blocks(title="J.A.R.V.I.S. AI Assistant") as demo:
         with gr.Column(scale=2):
             chat_ui = gr.Chatbot(value=CHAT_HISTORY, height=520)
 
-    text_in.submit(jarvis_turn, [voice_in, text_in, file_in], [chat_ui, text_in, voice_out])
-    send_btn.click(jarvis_turn, [voice_in, text_in, file_in], [chat_ui, text_in, voice_out])
-    clear_btn.click(reset_chat, None, [chat_ui, text_in, voice_out])
+    text_in.submit(jarvis_turn, [voice_in, text_in, file_in], [chat_ui, text_in, voice_out, open_url])
+    send_btn.click(jarvis_turn, [voice_in, text_in, file_in], [chat_ui, text_in, voice_out, open_url])
+    clear_btn.click(reset_chat, None, [chat_ui, text_in, voice_out, open_url])
+
+    open_url.change(
+        fn=None,
+        inputs=open_url,
+        js="(url) => { if (url && url.startsWith('http')) { window.open(url.split('#')[0], '_blank'); } }",
+    )
 
 demo.launch(server_name="0.0.0.0", server_port=int(os.getenv("PORT", 7860)))
