@@ -191,7 +191,7 @@ with gr.Blocks(title="J.A.R.V.I.S. AI Assistant") as demo:
                 send_btn = gr.Button("Send", variant="primary")
                 clear_btn = gr.Button("New Chat")
         with gr.Column(scale=2):
-            chat_ui = gr.Chatbot(value=CHAT_HISTORY, type="messages", height=520)
+            chat_ui = gr.Chatbot(value=CHAT_HISTORY, height=520)
 
     text_in.submit(jarvis_turn, [voice_in, text_in, file_in], [chat_ui, text_in, voice_out])
     send_btn.click(jarvis_turn, [voice_in, text_in, file_in], [chat_ui, text_in, voice_out])
