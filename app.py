@@ -197,4 +197,4 @@ with gr.Blocks(title="J.A.R.V.I.S. AI Assistant") as demo:
     send_btn.click(jarvis_turn, [voice_in, text_in, file_in], [chat_ui, text_in, voice_out])
     clear_btn.click(reset_chat, None, [chat_ui, text_in, voice_out])
 
-demo.launch()
+demo.launch(server_name="0.0.0.0", server_port=int(os.getenv("PORT", 7860)))
