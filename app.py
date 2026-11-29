@@ -147,6 +147,23 @@ def clean_media_query(text, platform_words):
     return re.sub(r"\s+", " ", cleaned).strip()
 
 
+def get_top_youtube_url(search_term):
+    q = urllib.parse.quote_plus(search_term)
+    search_url = f"https://www.youtube.com/results?search_query={q}"
+    try:
+        yt_html = requests.get(
+            search_url,
+            headers={"User-Agent": "Mozilla/5.0"},
+            timeout=6,
+        ).text
+        match = re.search(r'"videoId":"([a-zA-Z0-9_-]{11})"', yt_html)
+        if match:
+            return f"https://www.youtube.com/watch?v={match.group(1)}"
+    except Exception:
+        pass
+    return search_url
+
+
 def jarvis_turn(voice_audio, text_input, uploaded_file):
     voice_text = speech_to_text(voice_audio)
     user_query = voice_text if voice_text else (text_input or "").strip()
@@ -171,9 +188,9 @@ def jarvis_turn(voice_audio, text_input, uploaded_file):
         reply = f"Opening Google Images, Sir: {redirect_url}"
     elif lower_q.startswith("play ") or "youtube" in lower_q or "you tube" in lower_q:
         song = clean_media_query(user_query, ["youtube", "you tube"])
-        q = urllib.parse.quote_plus(song if song else user_query)
-        redirect_url = f"https://www.youtube.com/results?search_query={q}"
-        reply = f"Opening YouTube for {song or user_query}, Sir: {redirect_url}"
+        search_term = song if song else user_query
+        redirect_url = get_top_youtube_url(search_term)
+        reply = f"Playing {search_term} on YouTube, Sir: {redirect_url}"
     else:
         pdf_ctx = get_relevant_pdf_text(uploaded_file, user_query)
         prompt = user_query + (f"\n\nPDF Context:\n{pdf_ctx}" if pdf_ctx else "")
@@ -186,7 +203,6 @@ def jarvis_turn(voice_audio, text_input, uploaded_file):
     CHAT_HISTORY.append({"role": "user", "content": user_query})
     CHAT_HISTORY.append({"role": "assistant", "content": reply})
     save_chat_history(CHAT_HISTORY)
-    # Add timestamp hash so repeated identical URLs still trigger browser open
     trigger_url = f"{redirect_url}#{int(time.time() * 1000)}" if redirect_url else ""
     return CHAT_HISTORY, "", audio_out, trigger_url
 
@@ -220,7 +236,7 @@ with gr.Blocks(title="J.A.R.V.I.S. AI Assistant") as demo:
     open_url.change(
         fn=None,
         inputs=open_url,
-        js="(url) => { if (url && url.startsWith('http')) { window.open(url.split('#')[0], '_blank'); } }",
+        js="(url) => { if (url && url.startsWith('http')) { const clean = url.split('#')[0]; const w = window.open(clean, '_blank'); if (!w) { window.location.href = clean; } } }",
     )
 
 demo.launch(server_name="0.0.0.0", server_port=int(os.getenv("PORT", 7860)))
